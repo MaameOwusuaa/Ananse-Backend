@@ -9,13 +9,13 @@ Interactive documentation is then at http://127.0.0.1:8000/docs
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from app import models
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.provision_admin import provision_admin
 from app.routers import admin, analytics, auth, badges, naa, passport, plans, sites, stories
-from app.models import VisitPlan
 
 
 print("ANANSE: application import started", flush=True)
@@ -61,10 +61,26 @@ for router in (
 
 @app.on_event("startup")
 def create_tables() -> None:
-    """Ensure app-managed tables exist; existing tables remain externally managed."""
+    """Create missing application tables before serving requests."""
     print("ANANSE: startup event reached", flush=True)
-    models.AnalyticsEvent.__table__.create(bind=engine, checkfirst=True)
-    VisitPlan.__table__.create(bind=engine, checkfirst=True)
+    if engine.dialect.name == "mysql":
+        # Serverless instances can start together. Serialize MySQL's
+        # check-then-create DDL so two cold starts do not race on a table.
+        lock_name = "ananse_schema_init"
+        with engine.connect() as connection:
+            acquired = connection.execute(
+                text("SELECT GET_LOCK(:name, 30)"), {"name": lock_name}
+            ).scalar()
+            if acquired != 1:
+                raise RuntimeError("Could not acquire the database schema lock.")
+            try:
+                Base.metadata.create_all(bind=connection, checkfirst=True)
+            finally:
+                connection.execute(
+                    text("SELECT RELEASE_LOCK(:name)"), {"name": lock_name}
+                )
+    else:
+        Base.metadata.create_all(bind=engine, checkfirst=True)
     # Provision only when both deployment secrets are configured. This lets a
     # hosted deployment create or update its admin in the same database used
     # by sign-in, without requiring a separate shell command.
