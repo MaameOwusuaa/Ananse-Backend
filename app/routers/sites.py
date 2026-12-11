@@ -56,7 +56,6 @@ def create_site(payload: SiteCreate, db: Session = Depends(get_db), _: object = 
     site = Site(**payload.model_dump())
     db.add(site)
     db.commit()
-    db.refresh(site)
     return site
 
 
@@ -68,7 +67,6 @@ def update_site(site_id: int, payload: SiteUpdate, db: Session = Depends(get_db)
     for key, value in payload.model_dump(exclude_unset=True).items():
         setattr(site, key, value)
     db.commit()
-    db.refresh(site)
     return site
 
 

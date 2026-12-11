@@ -70,7 +70,14 @@ engine = create_engine(
     connect_args=connect_args,
 )
 
-SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+SessionLocal = sessionmaker(
+    bind=engine,
+    autoflush=False,
+    autocommit=False,
+    # Keep committed ORM objects usable for response serialization without an
+    # implicit SELECT (or an explicit refresh) after each write.
+    expire_on_commit=False,
+)
 
 
 class Base(DeclarativeBase):

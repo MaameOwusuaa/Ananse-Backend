@@ -11,7 +11,9 @@ from app.core.security import MAX_PASSWORD_BYTES, hash_password
 from app.models import User
 
 
-def provision_admin(*, create_tables: bool = True) -> None:
+def provision_admin(
+    *, create_tables: bool = True, only_if_missing: bool = False
+) -> None:
     email = settings.admin_email.strip().lower()
     password = settings.admin_password
     name = settings.admin_name.strip() or "Administrator"
@@ -31,11 +33,21 @@ def provision_admin(*, create_tables: bool = True) -> None:
         if user is None:
             user = User(full_name=name, email=email, password_hash="", role="admin")
             db.add(user)
-
-        user.full_name = name
-        user.email = email
-        user.password_hash = hash_password(password)
-        user.role = "admin"
+            user.password_hash = hash_password(password)
+        elif only_if_missing:
+            # Serverless cold starts call this path. Do not run bcrypt or reset
+            # an existing administrator's password on every new instance.
+            if user.role == "admin":
+                print(f"Administrator account already exists for {email}; startup skipped provisioning.")
+                return
+            user.full_name = name
+            user.password_hash = hash_password(password)
+            user.role = "admin"
+        else:
+            user.full_name = name
+            user.email = email
+            user.password_hash = hash_password(password)
+            user.role = "admin"
         db.commit()
         print(f"Administrator account provisioned for {email}.")
     finally:

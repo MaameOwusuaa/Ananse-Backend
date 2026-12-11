@@ -1,7 +1,7 @@
 """Interactive heritage stories."""
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, contains_eager
 
 from app.core.database import get_db
 from app.deps import admin_user
@@ -17,6 +17,7 @@ def get_story(slug: str, db: Session = Depends(get_db)) -> StoryOut:
     story = (
         db.query(Story)
         .join(Site, Story.site_id == Site.id)
+        .options(contains_eager(Story.site))
         .filter(Site.slug == slug)
         .first()
     )
@@ -42,21 +43,30 @@ def create_story(payload: StoryCreate, db: Session = Depends(get_db), _: object 
     story = Story(**payload.model_dump())
     db.add(story)
     db.commit()
-    db.refresh(story)
     return StoryOut(title=story.title, site=site.slug, minutes=story.minutes, chapters=story.chapters)
 
 
 @router.put("/id/{story_id}", response_model=StoryOut)
 def update_story(story_id: int, payload: StoryUpdate, db: Session = Depends(get_db), _: object = Depends(admin_user)) -> StoryOut:
-    story = db.query(Story).filter(Story.id == story_id).first()
+    story = (
+        db.query(Story)
+        .join(Site, Story.site_id == Site.id)
+        .options(contains_eager(Story.site))
+        .filter(Story.id == story_id)
+        .first()
+    )
     if not story:
         raise HTTPException(status_code=404, detail="Story not found")
-    for key, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if "site_id" in updates and updates["site_id"] != story.site_id:
+        new_site = db.query(Site).filter(Site.id == updates.pop("site_id")).first()
+        if not new_site:
+            raise HTTPException(status_code=404, detail="Heritage site not found")
+        story.site = new_site
+    for key, value in updates.items():
         setattr(story, key, value)
-    site = db.query(Site).filter(Site.id == story.site_id).first()
     db.commit()
-    db.refresh(story)
-    return StoryOut(title=story.title, site=site.slug, minutes=story.minutes, chapters=story.chapters)
+    return StoryOut(title=story.title, site=story.site.slug, minutes=story.minutes, chapters=story.chapters)
 
 
 @router.delete("/id/{story_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -91,7 +91,7 @@ def create_tables() -> None:
             "Configure both ADMIN_EMAIL and ADMIN_PASSWORD to provision the administrator."
         )
     if has_admin_email:
-        provision_admin(create_tables=False)
+        provision_admin(create_tables=False, only_if_missing=True)
     else:
         print(
             "ANANSE: admin provisioning skipped; configure ADMIN_EMAIL and ADMIN_PASSWORD.",
