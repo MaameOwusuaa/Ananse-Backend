@@ -17,9 +17,16 @@ def list_sites(
     search: str | None = Query(default=None, max_length=120),
     region: str | None = Query(default=None, max_length=60),
     category: str | None = Query(default=None, max_length=60),
+    include_editor_content: bool = Query(
+        default=False,
+        description=(
+            "Include full history, facts and editor content. Leave disabled for "
+            "fast site catalogs; fetch /sites/{slug} when a visitor opens a site."
+        ),
+    ),
     db: Session = Depends(get_db),
-) -> list[Site]:
-    """Every published site, narrowed by search text, region or category."""
+) -> list[SiteOut]:
+    """List sites quickly; full editorial content is loaded on site detail."""
     query = db.query(Site)
 
     if search:
@@ -32,10 +39,29 @@ def list_sites(
     if category:
         query = query.filter(Site.category == category)
 
-    # Site rows include large JSON/text columns. On small hosted MySQL plans,
-    # sorting those full rows can exceed the server's sort buffer. Fetch the
-    # filtered rows without a database filesort, then keep the API's ordering.
-    return sorted(query.all(), key=lambda site: site.name.casefold())
+    if include_editor_content:
+        # Preserve the full export path for admin tools that explicitly need it.
+        sites = query.all()
+        return sorted(sites, key=lambda site: site.name.casefold())
+
+    # The facts JSON currently contains duplicated story and image payloads.
+    # Select only catalog columns so TiDB and the browser do not transfer those
+    # multi-megabyte fields just to draw the list of all sites.
+    rows = query.with_entities(
+        Site.id,
+        Site.slug,
+        Site.name,
+        Site.region,
+        Site.category,
+        Site.latitude,
+        Site.longitude,
+        Site.summary,
+        Site.reviewer,
+        Site.journey_minutes,
+        Site.badge_slug,
+    ).all()
+    rows = sorted(rows, key=lambda row: row.name.casefold())
+    return [SiteOut.model_validate(row._asdict()) for row in rows]
 
 
 @router.get("/{slug}", response_model=SiteOut, response_model_by_alias=True)
